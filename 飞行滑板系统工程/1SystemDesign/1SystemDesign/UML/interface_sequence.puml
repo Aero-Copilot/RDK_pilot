@@ -1,0 +1,68 @@
+@startuml VICON定位接口时序图
+' ============================================================
+'  VICON 定位数据接口时序
+'  VICON动捕 → 地面RDK（接入）→ 无线转发 → 机载RDK（缓存）→ 控制器
+' ============================================================
+autonumber
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+skinparam participant {
+  BackgroundColor #FDFDFD
+  BorderColor #4A6785
+}
+skinparam note {
+  BackgroundColor #FFFBE6
+  BorderColor #C8B560
+}
+
+participant "VICON\n动作捕捉系统" as VICON
+participant "ViconAdapter\n（地面RDK）" as AD
+participant "GroundStation\n（地面RDK）" as GS
+participant "CommLink\n（WiFi · TCP 9527）" as LINK
+participant "OnboardComputer\n（机载RDK）" as OC
+participant "PoseStore\n（机载RDK）" as PS
+participant "FollowController /\nLandingController" as CTRL
+
+== 启动：接口建立与标定 ==
+GS -> AD : connect(host, port)
+AD -> VICON : 建立 DataStream 连接（UDP）
+VICON --> AD : 连接成功 + 可用 body 列表
+AD -> AD : 锁定原点（起飞点/机头）\n映射 body 名 → Subject(DRONE/DOG)
+GS -> AD : subscribePose(DRONE, cb)\nsubscribePose(DOG, cb)
+note right of AD
+  IViconSource 接口
+  connect / subscribePose /
+  getPose / getTrackingStatus
+end note
+
+== 实时定位流（标称 100 Hz）==
+loop 每一动捕帧
+  VICON -> AD : ViconFrame{bodies, stamp, occluded}
+  AD -> AD : 世界坐标 → ENU（相对起飞点）\n遮挡判断 / 序号递增
+  AD --> GS : onPose(PoseMsg)
+  GS -> LINK : sendPose(json(PoseMsg))
+  LINK -> OC : NDJSON 帧（msg_type=pose, v1.1）
+  OC -> PS : onPoseMsg(msg)
+  PS -> PS : 更新 latest[subject]\n去重 / 超时判定
+end
+
+== 消费：跟随与降落 ==
+CTRL -> PS : getDronePose() / getDogPose()
+PS --> CTRL : Pose（最新）
+CTRL -> PS : isFresh(DRONE) / isFresh(DOG)
+PS --> CTRL : true（未超时）
+CTRL -> CTRL : 计算跟随/降落设定点\n（经 IFlightControl 下发）
+
+== 异常：定位丢失 / 超时 ==
+VICON --> AD : 遮挡或断流（>100 ms 无帧）
+AD -> AD : 状态切换：TRACKING→STALE→LOST
+AD --> GS : getTrackingStatus() = LOST
+GS -> LINK : sendTrackingStatus(LOST)
+LINK -> OC : 跟踪丢失通知
+OC -> CTRL : 触发悬停 / 中止降落
+note over PS
+  STALE：继续输出但标记不可信
+  LOST ：停止更新，控制器进入安全策略
+end note
+
+@enduml

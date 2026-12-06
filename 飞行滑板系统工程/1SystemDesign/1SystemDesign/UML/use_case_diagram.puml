@@ -1,0 +1,125 @@
+@startuml 智能无人机系统用例图
+' ============================================================
+'  智能无人机语音控制系统 —— 用例图
+'  上方：主要参与者（用户，语音下达指令）
+'  下方：次要参与者（VICON / PX4飞控 / 机器狗）
+'  用例分层（自上而下）：
+'    行1 语音识别 → 行2 语音确认/播报 → 行3 指令解析传输
+'    → 行4 四类飞行任务 → 行5 子步骤/支撑服务 → 行6 状态上报
+' ============================================================
+skinparam shadowing false
+skinparam nodesep 12
+skinparam ranksep 45
+skinparam usecase {
+  BackgroundColor #FDFDFD
+  BorderColor #555555
+  ArrowColor #555555
+}
+skinparam rectangle {
+  BackgroundColor #F7FAFF
+  BorderColor #4A6785
+  FontSize 16
+}
+
+' ---------------- 主要参与者（上方） ----------------
+actor "用户\n（语音指挥员）" as User
+
+' ---------------- 系统边界 ----------------
+rectangle "智能无人机语音控制系统" {
+
+  ' ---- 行1：语音交互 ----
+  usecase "语音指令采集与识别" as UC1
+
+  ' ---- 行2：语音确认 / 播报 ----
+  usecase "语音确认交互\n（请求确认 / 051OK）" as UC2
+  usecase "语音播报反馈\n（指令已执行 / 降落完成）" as UC3
+
+  ' ---- 行3：指令处理 ----
+  usecase "指令解析与无线传输\n（WiFi/蓝牙）" as UC4
+
+  ' ---- 行4：飞行任务 ----
+  usecase "自动起飞控制\n（上报起飞完成与初始位姿）" as UC5
+  usecase "巡航与转向控制\n（左转30° / 半径2m转90°）" as UC6
+  usecase "跟随机器狗飞行\n（实时跟踪定位）" as UC7
+  usecase "视觉引导自动降落\n（降落于机器狗背部）" as UC8
+
+  ' ---- 行5：子步骤 / 支撑服务 ----
+  usecase "拉飞至机器狗上方" as UC9
+  usecase "二维码识别\n（机器狗背部标识）" as UC10
+  usecase "实时定位获取\n（位姿经地面站无线转发）" as UC11
+  usecase "飞行控制指令下发\n（MAVLink）" as UC12
+  usecase "机器狗控制指令下发" as UC13
+
+  ' ---- 行6：状态上报 / VICON接入 ----
+  usecase "任务执行状态上报" as UC14
+  usecase "VICON定位数据接入\n（地面RDK，DataStream）" as UC15
+
+  ' ---- 隐藏边：行内水平排布 ----
+  UC2 -[hidden]right-> UC3
+
+  UC5 -[hidden]right-> UC6
+  UC6 -[hidden]right-> UC7
+  UC7 -[hidden]right-> UC8
+
+  UC9  -[hidden]right-> UC10
+  UC10 -[hidden]right-> UC11
+  UC11 -[hidden]right-> UC12
+  UC12 -[hidden]right-> UC13
+
+  UC14 -[hidden]right-> UC15
+
+  ' ---- 隐藏边：行间垂直定位 ----
+  UC1 -[hidden]down-> UC2
+  UC2 -[hidden]down-> UC4
+  UC4 -[hidden]down-> UC5
+  UC4 -[hidden]down-> UC8
+  UC8 -[hidden]down-> UC9
+  UC8 -[hidden]down-> UC13
+}
+
+' ---------------- 次要参与者（下方） ----------------
+actor "VICON\n动作捕捉系统\n（输出定位至地面站）" as Vicon
+actor "PX4飞控" as PX4
+actor "机器狗" as Dog
+
+' ---------------- 用户（上）与用例 ----------------
+User --> UC1
+User --> UC2
+User -- UC3
+User --> UC5
+User --> UC6
+User --> UC7
+User --> UC8
+
+' ---------------- 用例与外部系统（下） ----------------
+UC15 --> Vicon
+UC11 --> Dog
+UC12 --> PX4
+UC14 --> PX4
+UC13 --> Dog
+UC8 --> Dog
+
+' ---------------- include / extend ----------------
+UC2 .> UC1 : <<extend>>
+UC4 .> UC1 : <<include>>
+
+UC5 .> UC4 : <<include>>
+UC6 .> UC4 : <<include>>
+UC7 .> UC4 : <<include>>
+UC8 .> UC4 : <<include>>
+
+UC5 .> UC12 : <<include>>
+UC6 .> UC12 : <<include>>
+UC7 .> UC12 : <<include>>
+UC8 .> UC12 : <<include>>
+
+UC7 .> UC11 : <<include>>
+UC8 .> UC11 : <<include>>
+UC11 .> UC15 : <<include>>
+UC8 .> UC9  : <<include>>
+UC8 .> UC10 : <<include>>
+
+UC12 .> UC14 : <<include>>
+UC5 .> UC13 : <<extend>>
+
+@enduml

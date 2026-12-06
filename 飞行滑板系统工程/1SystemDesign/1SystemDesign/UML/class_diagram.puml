@@ -1,0 +1,290 @@
+@startuml 智能无人机系统类图
+' ============================================================
+'  智能无人机语音控制系统 —— 类图（UML 2.x）
+'  自上而下分层：公共数据 / 地面站子系统(地面RDK)
+'                → 机载子系统(机载RDK) → 接口层 → 外部设备
+'  VICON 定位数据流：
+'    VICON动捕 --DataStream--> ViconAdapter(地面RDK)
+'      --> GroundStation --> CommLink --> PoseStore(机载RDK)
+'      --> FollowController / LandingController
+' ============================================================
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam nodesep 14
+skinparam ranksep 55
+skinparam class {
+  BackgroundColor #FDFDFD
+  BorderColor #4A6785
+  ArrowColor #4A6785
+}
+skinparam stereotypeCBackgroundColor #DDE8F5
+skinparam packageBorderColor #888888
+
+' ==================== 公共数据类 ====================
+package "公共数据定义" #F5F5F5 {
+
+  class "Pose" as Pose <<数据类>> {
+    - x : double
+    - y : double
+    - z : double
+    - yaw : double
+    - timestamp : long
+  }
+
+  class "MarkerPose" as MPose <<数据类>> {
+    - u : int
+    - v : int
+    - distance : double
+    - yawError : double
+  }
+
+  class "PoseMsg" as PMsg <<数据类>> {
+    - subject : Subject
+    - seq : long
+    - pose : Pose
+    - trackingValid : bool
+  }
+
+  enum "Subject" as Subject <<枚举>> {
+    DRONE
+    DOG
+  }
+
+  enum "TrackingStatus" as TStatus <<枚举>> {
+    TRACKING
+    STALE
+    LOST
+  }
+
+  enum "TaskType" as TaskType <<枚举>> {
+    TAKEOFF
+    PATROL
+    TURN
+    FOLLOW
+    LAND
+  }
+
+  enum "FlightState" as FState <<枚举>> {
+    IDLE
+    ARMED
+    TAKEOFF
+    PATROL
+    FOLLOWING
+    LANDING
+  }
+
+  class "MissionTask" as Task <<数据类>> {
+    - taskId : int
+    - type : TaskType
+    - params : Map<String, double>
+    + isValid() : bool
+  }
+
+  class "VoiceCommand" as Cmd <<数据类>> {
+    - rawText : String
+    - confirmed : bool
+    - keyword : String
+  }
+}
+
+' ==================== 地面站子系统 ====================
+package "地面站子系统（地面RDK）" #F7FAFF {
+
+  class "GroundStation" as GS <<Controller>> {
+    - state : GroundState
+    + onVoiceText(text : String)
+    + displayStatus(msg : String)
+    + runEventLoop()
+  }
+
+  class "VoiceManager" as Voice <<语音模块>> {
+    - recognizer : SpeechRecognizer
+    - tts : TextToSpeech
+    + startCapture() : void
+    + recognize() : String
+    + requestConfirmation(cmd : VoiceCommand) : bool
+    + speak(text : String) : void
+  }
+
+  class "CommandParser" as Parser <<指令解析>> {
+    - keywordTable : Map<String, TaskType>
+    + parse(text : String) : MissionTask
+    + matchKeyword(text : String) : TaskType
+  }
+
+  class "CommLink" as Link <<通信链路>> {
+    - channel : ChannelType {WiFi, Bluetooth}
+    + sendTask(task : MissionTask) : bool
+    + receiveTask() : MissionTask
+    + sendPose(msg : PoseMsg) : bool
+    + sendStatusReport(msg : String)
+  }
+
+  interface "IViconSource" as IVS <<接口>> {
+    + connect(host : String, port : int) : bool
+    + disconnect() : void
+    + subscribePose(subject : Subject, cb : PoseCallback)
+    + getPose(subject : Subject) : Pose
+    + getTrackingStatus() : TrackingStatus
+  }
+
+  class "ViconAdapter" as VAdapter <<VICON接入>> {
+    - client : ViconDataStreamClient
+    - bodyMap : Map<Subject, String>
+    - originPose : Pose
+    + connect(host : String, port : int) : bool
+    + calibrateOrigin(ref : Pose) : void
+    + onFrame(frame : ViconFrame)
+    + getPose(subject : Subject) : Pose
+    + getTrackingStatus() : TrackingStatus
+  }
+}
+
+' ==================== 机载子系统 ====================
+package "机载子系统（机载RDK）" #FFF9F2 {
+
+  class "OnboardComputer" as OC <<Controller>> {
+    - currentTask : MissionTask
+    + receiveTask(task : MissionTask)
+    + dispatchTask()
+    + reportStatus(msg : String)
+  }
+
+  class "MissionExecutor" as Exec <<任务执行>> {
+    - executing : bool
+    + execute(task : MissionTask) : bool
+    + monitorCompletion() : bool
+    + notifyResult(result : bool)
+  }
+
+  class "PoseStore" as PStore <<定位缓存>> {
+    - latest : Map<Subject, Pose>
+    - timeoutMs : int
+    + onPoseMsg(msg : PoseMsg)
+    + getDronePose() : Pose
+    + getDogPose() : Pose
+    + isFresh(subject : Subject) : bool
+    + subscribeTracking(cb : Callback)
+  }
+
+  class "FollowController" as Follow <<跟随控制>> {
+    - followOffset : Pose
+    - trackingActive : bool
+    + enableTracking()
+    + updatePoses(drone : Pose, dog : Pose)
+    + computeSetpoint() : Pose
+  }
+
+  class "LandingController" as Land <<视觉引导降落>> {
+    - phase : LandPhase {CLIMB, ALIGN, DESCENT, TOUCH}
+    + hoverAboveDog(dogPos : Pose) : bool
+    + guideDescent(marker : MarkerPose) : bool
+    + confirmLanded() : bool
+  }
+
+  class "QRDetector" as QR <<视觉感知>> {
+    - camera : Camera
+    + detect(frame : Image) : MarkerPose
+    + isMarkerVisible() : bool
+  }
+}
+
+' ==================== 接口层 ====================
+package "接口层" #F2F7F2 {
+
+  interface "IFlightControl" as IFC <<接口>> {
+    + arm() : bool
+    + takeoff(height : double) : bool
+    + turnBy(angleDeg : double) : bool
+    + arcTurn(radius : double, angleDeg : double) : bool
+    + goTo(target : Pose) : bool
+    + land() : bool
+    + getFlightState() : FlightState
+  }
+
+  interface "IPositionProvider" as IPS <<接口>> {
+    + getDronePose() : Pose
+    + getDogPose() : Pose
+    + subscribeTracking(cb : Callback)
+  }
+
+  interface "IDogControl" as IDC <<接口>> {
+    + sendDogCommand(cmd : String) : bool
+    + getDogStatus() : String
+  }
+}
+
+' ==================== 外部设备 ====================
+package "外部设备" #F4FAF6 {
+
+  class "PX4FlightController" as PX4 <<PX4飞控>> {
+    - mode : FlightMode
+    - battery : double
+    - state : FlightState
+    + executeMavlinkCmd(cmd : MavlinkMsg) : bool
+    + judgeCompletion() : bool
+    + returnResult() : TaskResult
+  }
+
+  class "ViconSystem" as Vicon <<VICON动作捕捉>> {
+    - bodies : List<TrackedBody>
+    + publishFrame() : ViconFrame
+    + getSubjectNames() : List<String>
+  }
+
+  class "RobotDog" as Dog <<机器狗>> {
+    - position : Pose
+    - backMarker : QRMarker
+    + executeCommand(cmd : String)
+    + publishPosition() : void
+  }
+}
+
+' ==================== 地面站内部关系 ====================
+GS *-- Voice
+GS *-- Parser
+GS *-- VAdapter : 组合（动捕接入）
+GS o-- Link
+Voice ..> Cmd
+Parser ..> Cmd
+Parser ..> Task
+
+' ==================== 机载内部关系 ====================
+OC *-- Exec
+OC o-- Follow
+OC o-- Land
+OC o-- PStore
+Land *-- QR
+
+' ==================== 跨子系统数据流（自上而下） ====================
+Parser ..> Task
+Exec ..> Task
+Link ..> OC : 任务下发 / 状态回传
+Link ..> PStore : 位姿流 PoseMsg
+
+' ==================== 定位数据链路 ====================
+VAdapter ..|> IVS : 实现
+VAdapter ..> Vicon : DataStream SDK（UDP）
+VAdapter ..> PMsg : 生成
+PStore ..|> IPS : 实现
+
+' ==================== 机载 → 接口层 ====================
+OC ..> IDC : 机器狗指令
+Exec ..> IFC : 飞行指令
+Follow ..> IFC : 跟随设定点
+Land ..> IFC : 降落指令
+Follow ..> IPS : 订阅实时定位
+Land ..> IPS : 机器狗位置
+
+' ==================== 接口层 → 外部设备（实现） ====================
+IFC <|.. PX4
+IDC <|.. Dog
+
+' ==================== 公共数据内部 ====================
+Task ..> TaskType
+PMsg ..> Subject
+PMsg ..> Pose
+IVS ..> TStatus
+PStore ..> PMsg
+
+@enduml
